@@ -6,7 +6,6 @@ import json
 import re
 from typing import Any, Dict, List, Optional
 
-import numpy as np
 from sqlalchemy.orm import Session
 
 from backend.database import (
@@ -269,7 +268,7 @@ def build_topic_map_and_link_past_papers(db: Session, user_id: int) -> List[Dict
             f"{t.name}. {t.description} {' '.join(json.loads(t.subtopics_json))}"
             for t in topic_rows
         ]
-        topic_vecs = np.array(_embedder(topic_texts), dtype=np.float32)
+        topic_vecs = _embedder(topic_texts)
 
         past_docs = (
             db.query(Document)
@@ -278,14 +277,14 @@ def build_topic_map_and_link_past_papers(db: Session, user_id: int) -> List[Dict
         )
         doc_by_name = {d.filename: d.id for d in past_docs}
 
-        q_vecs = np.array(_embedder([q["question_text"] for q in past_questions]), dtype=np.float32)
+        q_vecs = _embedder([q["question_text"] for q in past_questions])
 
         for q_idx, q in enumerate(past_questions):
             q_vec = q_vecs[q_idx]
             best_idx = 0
             best_score = -1.0
-            for t_idx, t_row in enumerate(topic_rows):
-                vec_sim = float(np.dot(q_vec, topic_vecs[t_idx]))
+            for t_idx, _t_row in enumerate(topic_rows):
+                vec_sim = sum(a * b for a, b in zip(q_vec, topic_vecs[t_idx]))
                 lex_sim = cosine_lexical_similarity(q["question_text"], topic_texts[t_idx])
                 score = 0.55 * max(0.0, vec_sim) + 0.45 * lex_sim
                 if score > best_score:

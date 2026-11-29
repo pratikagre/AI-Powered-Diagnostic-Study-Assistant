@@ -70,14 +70,25 @@ from backend.rag_engine import (
 )
 from backend.seed_demo import seed_demo_data
 
-@asynccontextmanager
-async def lifespan(_app: FastAPI):
+_bootstrapped = False
+
+
+def ensure_bootstrapped() -> None:
+    global _bootstrapped
+    if _bootstrapped:
+        return
     init_db()
     db = SessionLocal()
     try:
         seed_demo_data(db, force_reset=False)
+        _bootstrapped = True
     finally:
         db.close()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    ensure_bootstrapped()
     yield
 
 
@@ -95,6 +106,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def bootstrap_middleware(request, call_next):
+    ensure_bootstrapped()
+    return await call_next(request)
 
 
 @app.get("/api/health")

@@ -9,7 +9,12 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
-STORAGE_DIR = Path(os.getenv("STORAGE_DIR", str(BASE_DIR / "storage"))).resolve()
+_default_storage = (
+    "/tmp/gapfinder_storage"
+    if os.getenv("VERCEL")
+    else str(BASE_DIR / "storage")
+)
+STORAGE_DIR = Path(os.getenv("STORAGE_DIR", _default_storage)).resolve()
 UPLOADS_DIR = STORAGE_DIR / "uploads"
 CHROMA_DIR = STORAGE_DIR / "chroma_db"
 DB_PATH = STORAGE_DIR / "study_app.db"

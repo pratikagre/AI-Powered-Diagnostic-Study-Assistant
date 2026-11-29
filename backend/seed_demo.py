@@ -7,8 +7,15 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List
 
-from reportlab.lib.pagesizes import LETTER
-from reportlab.pdfgen import canvas
+try:
+    from reportlab.lib.pagesizes import LETTER
+    from reportlab.pdfgen import canvas
+    HAS_REPORTLAB = True
+except ImportError:
+    LETTER = None
+    canvas = None
+    HAS_REPORTLAB = False
+
 from sqlalchemy.orm import Session
 
 from backend.auth import hash_password
@@ -35,9 +42,17 @@ from backend.ingestion import (
 from backend.rag_engine import retrieve_topic_context
 
 
-def _write_multipage_pdf(path: Path, pages_lines: List[List[str]]) -> None:
-    """Create a clean multi-page PDF with reportlab so PyMuPDF extracts real page numbers."""
+def _write_multipage_doc(path: Path, pages_lines: List[List[str]]) -> Path:
+    """Create a multi-page PDF via reportlab, or a virtual-paged .txt fallback if reportlab is absent."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    if not HAS_REPORTLAB or canvas is None:
+        txt_path = path.with_suffix(".txt")
+        blocks = []
+        for idx, lines in enumerate(pages_lines, start=1):
+            blocks.append(f"--- Page {idx} ---\n" + "\n".join(lines))
+        txt_path.write_text("\n\n".join(blocks), encoding="utf-8")
+        return txt_path
+
     c = canvas.Canvas(str(path), pagesize=LETTER)
     width, height = LETTER
 
@@ -59,7 +74,6 @@ def _write_multipage_pdf(path: Path, pages_lines: List[List[str]]) -> None:
                 c.setFont("Helvetica", 10.5)
                 y -= 18
             else:
-                # Simple word wrap at ~88 chars
                 words = line.split(" ")
                 cur = ""
                 for w in words:
@@ -74,6 +88,7 @@ def _write_multipage_pdf(path: Path, pages_lines: List[List[str]]) -> None:
                     y -= 15
         c.showPage()
     c.save()
+    return path
 
 
 SYLLABUS_PAGES = [
@@ -232,17 +247,13 @@ def seed_demo_data(db: Session, force_reset: bool = False) -> User:
         db.refresh(user)
 
     user_upload_dir = UPLOADS_DIR / f"user_{user.id}"
-    syllabus_pdf = user_upload_dir / "Bio201_Syllabus.pdf"
-    notes_pdf = user_upload_dir / "Bio201_Cellular_Energetics_Notes.pdf"
-    past_pdf = user_upload_dir / "Bio201_Past_Exam_2025.pdf"
+    syllabus_file = _write_multipage_doc(user_upload_dir / "Bio201_Syllabus.pdf", SYLLABUS_PAGES)
+    notes_file = _write_multipage_doc(user_upload_dir / "Bio201_Cellular_Energetics_Notes.pdf", NOTES_PAGES)
+    past_file = _write_multipage_doc(user_upload_dir / "Bio201_Past_Exam_2025.pdf", PAST_PAPER_PAGES)
 
-    _write_multipage_pdf(syllabus_pdf, SYLLABUS_PAGES)
-    _write_multipage_pdf(notes_pdf, NOTES_PAGES)
-    _write_multipage_pdf(past_pdf, PAST_PAPER_PAGES)
-
-    _ingest_local_file(db, user.id, syllabus_pdf, "syllabus")
-    _ingest_local_file(db, user.id, notes_pdf, "notes")
-    _ingest_local_file(db, user.id, past_pdf, "past_paper")
+    _ingest_local_file(db, user.id, syllabus_file, "syllabus")
+    _ingest_local_file(db, user.id, notes_file, "notes")
+    _ingest_local_file(db, user.id, past_file, "past_paper")
 
     build_topic_map_and_link_past_papers(db, user.id)
     topics = db.query(Topic).filter(Topic.user_id == user.id).order_by(Topic.order_index.asc()).all()
